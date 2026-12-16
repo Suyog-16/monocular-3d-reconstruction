@@ -78,3 +78,43 @@ def load_depth_map(input_path):
     validate_depth_map(depth)
 
     return depth
+
+
+def relative_to_pseudo_depth(
+    relative_depth,
+    min_distance=1.0,
+    max_distance=10.0 # forces whatever model predicts into 1m to 10m range
+):
+    """
+    To convert relative depth predictions into approximate
+    camera-axis depth for visualization.
+
+    This is a heuristic, NOT metric depth estimation.
+    """
+
+    validate_depth_map(relative_depth)
+
+    if min_distance <= 0 or max_distance <= min_distance:
+        raise ValueError("Invalid distance range.")
+
+    # Normalize predictions to [0, 1]
+    near = np.percentile(relative_depth, 2)# to avoid outliers that may ruin scaling
+    far = np.percentile(relative_depth, 98)
+
+    if far <= near:
+        raise ValueError("Insufficient depth variation.")
+
+    normalized = np.clip(
+        (relative_depth - near) / (far - near),
+        0,
+        1
+    )
+
+    # Larger relative prediction = closer
+    # Therefore invert to obtain approximate Z-depth
+    pseudo_depth = (
+        max_distance -
+        normalized * (max_distance - min_distance)
+    )
+
+    return pseudo_depth.astype(np.float32)
