@@ -1,72 +1,96 @@
 
-import argparse
-from pathlib import Path
-
 import cv2
+import open3d as o3d
 
 from models.depth_estimator import DepthEstimator
 
 from reconstruction.depthmap import (
-    save_depth_map,
-    get_depth_statistics
+    relative_to_pseudo_depth,
+    save_depth_map
 )
 
-from utils.visualization import (
-    save_depth_visualization,
-    show_reconstruction_inputs
+from reconstruction.point_cloud import (
+    CameraIntrinsics,
+    create_point_cloud,
+    create_camera_intrinsics
 )
 
 
 def main():
 
-    parser = argparse.ArgumentParser()
-
-    parser.add_argument(
-        "--image",
-        type=str,
-        required=True
-    )
-
-    args = parser.parse_args()
-
-    # Load input image
-    image = cv2.imread(args.image)
+    # 1. Load image
+    image = cv2.imread("test_image.png")
 
     if image is None:
-        raise FileNotFoundError(
-            f"Cannot load image: {args.image}"
-        )
+        raise FileNotFoundError("Input image not found.")
 
-    print("Input image:", image.shape)
+    height, width = image.shape[:2]
 
-    # Initialize depth estimator
+    print("Image dimensions:", width, height)
+
+    # 2. Predict relative depth
     estimator = DepthEstimator()
+    relative_depth = estimator.predict(image)
 
-    # Generate depth prediction
-    depth = estimator.predict(image)
-
-    # Display depth statistics
-    stats = get_depth_statistics(depth)
-
-    print("\nDepth statistics:")
-
-    for key, value in stats.items():
-        print(f"{key}: {value}")
-
-    # Save raw depth map
+    # Save original relative predictions
     save_depth_map(
-        depth,
+        relative_depth,
         "outputs/depth/depth.npy"
     )
 
-    # Save colorized depth visualization
-    save_depth_visualization(
-        depth,
-        "outputs/depth/depth_visualization.png"
+    # 3. Convert relative depth to pseudo-depth
+    pseudo_depth = relative_to_pseudo_depth(
+        relative_depth,
+        min_distance=2.5,
+        max_distance=6.0
     )
 
-    # Display original image and depth map
-    show_reconstruction_inputs(image, depth)
+    # 4. Define approximate camera intrinsics
+    focal_length = width
+
+    camera = create_camera_intrinsics(
+        width=width,
+        height=height,
+        fx=focal_length,
+        fy=focal_length
+    )
+
+    print("\nCamera intrinsic matrix:")
+    print(camera.matrix)
+
+    # 5. Generate point cloud
+    points, colors = create_point_cloud(
+        image,
+        pseudo_depth,
+        camera,
+        stride=1,
+        edge_threshold=0.03
+    )
+
+    print("\nPoint cloud:")
+    print("Number of points:", len(points))
+    print("Points shape:", points.shape)
+    print("Colors shape:", colors.shape)
+
+    # 6. Create Open3D point cloud
+    pcd = o3d.geometry.PointCloud()
+
+    pcd.points = o3d.utility.Vector3dVector(points)
+    pcd.colors = o3d.utility.Vector3dVector(colors)
+
+    # 7. Save point cloud
+    o3d.io.write_point_cloud(
+        "outputs/point_cloud.ply",
+        pcd
+    )
+
+    print("\nPoint cloud saved.")
+
+    # 8. Visualize
+    o3d.visualization.draw_geometries(
+        [pcd],
+        window_name="Monocular 3D Reconstruction"
+    )
 
 
 if __name__ == "__main__":
